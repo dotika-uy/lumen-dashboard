@@ -1,0 +1,21 @@
+name: Validar para HACS y Marketplace
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  hacs:
+    # HACS solo puede leer repositorios públicos.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: plugin
+          # Solo son obligatorias para entrar al catálogo público.
+          ignore: license images

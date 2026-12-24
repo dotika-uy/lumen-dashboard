@@ -1,0 +1,108 @@
+blueprint:
+  name: Actualizar LUMEN cada semana
+  description: >-
+    Un día por semana busca una versión nueva de LUMEN, la instala si la hay y
+    avisa el resultado. Si la versión fue omitida en Home Assistant, no la instala.
+  domain: automation
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    lumen:
+      name: LUMEN
+      description: La entidad de actualización que el Marketplace creó para LUMEN.
+      selector:
+        entity:
+          filter:
+            - domain: update
+              integration: marketplace
+    dias:
+      name: Días
+      default: [mon]
+      selector:
+        select:
+          multiple: true
+          options:
+            - { value: mon, label: Lunes }
+            - { value: tue, label: Martes }
+            - { value: wed, label: Miércoles }
+            - { value: thu, label: Jueves }
+            - { value: fri, label: Viernes }
+            - { value: sat, label: Sábado }
+            - { value: sun, label: Domingo }
+    hora:
+      name: Hora
+      default: "04:00:00"
+      selector:
+        time:
+    espera:
+      name: Espera después de buscar
+      description: Tiempo para que el Marketplace consulte GitHub.
+      default: { minutes: 5 }
+      selector:
+        duration:
+    aviso:
+      name: Aviso
+      description: >-
+        Qué hacer con el resultado. Están disponibles las variables resultado
+        (actualizado, error o sin_cambios), version_anterior, version_nueva y mensaje.
+      default:
+        - if: "{{ resultado != 'sin_cambios' }}"
+          then:
+            - action: persistent_notification.create
+              data:
+                notification_id: lumen_actualizacion
+                title: LUMEN
+                message: "{{ mensaje }}"
+      selector:
+        action:
+
+mode: single
+
+triggers:
+  - trigger: time
+    at: !input hora
+
+conditions:
+  - condition: time
+    weekday: !input dias
+
+actions:
+  - variables:
+      lumen: !input lumen
+      version_anterior: "{{ state_attr(lumen, 'installed_version') | string }}"
+
+  # Recargar el Marketplace lo obliga a consultar GitHub ahora. Sin esto, un
+  # repositorio agregado por enlace se consulta cada 48 horas.
+  - action: homeassistant.reload_config_entry
+    data:
+      entry_id: "{{ config_entry_id(lumen) }}"
+    continue_on_error: true
+  - delay: !input espera
+
+  - variables:
+      estado: "{{ states(lumen) }}"
+      version_nueva: "{{ state_attr(lumen, 'latest_version') | string }}"
+
+  - if: "{{ estado == 'on' }}"
+    then:
+      - action: update.install
+        target:
+          entity_id: !input lumen
+        continue_on_error: true
+      - wait_template: "{{ state_attr(lumen, 'installed_version') | string == version_nueva }}"
+        timeout: { minutes: 1 }
+
+  - variables:
+      version_final: "{{ state_attr(lumen, 'installed_version') | string }}"
+      resultado: >-
+        {% if estado == 'off' %}sin_cambios
+        {% elif estado == 'on' and version_final == version_nueva %}actualizado
+        {% else %}error{% endif %}
+      mensaje: >-
+        {% if resultado == 'sin_cambios' %}LUMEN ya estaba al día ({{ version_final }}).
+        {% elif resultado == 'actualizado' %}LUMEN se actualizó de {{ version_anterior }} a {{ version_nueva }}.
+        {% elif estado == 'on' %}LUMEN no se pudo actualizar a {{ version_nueva }}. Sigue en {{ version_final }}.
+        {% else %}No se pudo consultar la versión de LUMEN. Revisar el Marketplace y su conexión con GitHub.{% endif %}
+
+  - choose: []
+    default: !input aviso
